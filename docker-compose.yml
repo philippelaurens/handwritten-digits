@@ -3,10 +3,14 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    image: handwritten_digits-flask-cnn:${APP_VERSION:-latest}
     container_name: handwritten-digits-flask
     ports:
-      - "8080:8080"
+      - "${FLASK_PORT:-8080}:${FLASK_PORT:-8080}"
     environment:
+      - MLFLOW_TRACKING_URI=http://mlflow:${MLFLOW_PORT:-5000}
+      - MLFLOW_TRACKING_USERNAME=${MLFLOW_AUTH_ADMIN_USERNAME}
+      - MLFLOW_TRACKING_PASSWORD=${MLFLOW_AUTH_ADMIN_PASSWORD}    
       - PYTHONUNBUFFERED=1
       - PYTHONPATH=/app/src
       - MODEL_PATH=/app/checkpoints
@@ -21,8 +25,50 @@ services:
       - /app/.venv
     networks:
       - digits-net
+    depends_on:
+      mlflow:
+        condition: service_healthy
     restart: unless-stopped
 
+  mlflow:
+    image: handwritten_digits-flask-cnn:${APP_VERSION:-latest}
+    container_name: handwritten-digits-mlflow
+    environment:
+      - PYTHONUNBUFFERED=1
+      - MLFLOW_SERVER_ALLOWED_HOSTS=localhost:${MLFLOW_PORT:-5000},127.0.0.1:${MLFLOW_PORT:-5000},mlflow:${MLFLOW_PORT:-5000},${EXTERNAL_HOST:-localhost}:${MLFLOW_PORT:-5000}
+      - MLFLOW_ENABLE_SYSTEM_METRICS=true
+      - MLFLOW_AUTH_CONFIG_PATH=/app/mlflow-data/basic_auth.ini
+      - MLFLOW_FLASK_SERVER_SECRET_KEY=${MLFLOW_FLASK_SERVER_SECRET_KEY}
+      - MLFLOW_AUTH_ADMIN_USERNAME=${MLFLOW_AUTH_ADMIN_USERNAME}
+      - MLFLOW_AUTH_ADMIN_PASSWORD=${MLFLOW_AUTH_ADMIN_PASSWORD}      
+    command: >
+      /app/.venv/bin/mlflow server
+      --app-name basic-auth
+      --backend-store-uri sqlite:////app/mlflow-data/mlflow.db
+      --artifacts-destination /app/mlartifacts
+      --serve-artifacts
+      --host 0.0.0.0
+      --port ${MLFLOW_PORT:-5000}
+      --cors-allowed-origins "*"
+    user: "${UID:-1000}:${GID:-1000}"
+    volumes:
+      - ./mlflow-data:/app/mlflow-data
+      - ./mlartifacts:/app/mlartifacts
+      - /app/.venv
+    ports:
+      - "${MLFLOW_PORT:-5000}:${MLFLOW_PORT:-5000}"
+    networks:
+      - digits-net
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:${MLFLOW_PORT:-5000}/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    
 networks:
   digits-net:
     driver: bridge
+
+
